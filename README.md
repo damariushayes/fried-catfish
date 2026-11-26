@@ -1,17 +1,22 @@
 # fried-catfish
 
-Deterministic simulation engine workspace with Rust crates, Python bindings, and WebAssembly support.
+Deterministic simulation workspace in Rust with Python and WebAssembly bridges.
 
 ## Overview
 
-`fried-catfish` is organized as a multi-crate Rust workspace designed around repeatable execution, clean data boundaries, and modular extensions:
+`fried-catfish` is structured as a modular Rust workspace focused on repeatable execution, clean data boundaries, and multi-target interoperability.
 
-- Core simulation contract, engine, storage, and CLI crates
-- Python and WebAssembly interop layers
-- Agent, rule compilation, and sandboxed runtime crates
+### Workspace Crates
 
-## Local Development
+- **Core & Execution:** `sim-contract`, `sim-kernel-core`, `sim-storage`, `sim-cli`
+- **Language & Runtime Bridges:** `bindings-python`, `bindings-wasm`
 
-Run `cargo check --workspace` and `cargo test --workspace` from the repository root.
+## Getting Started
 
-> Note: Proprietary implementation details, adversarial test harnesses, and internal security/verification mechanics are intentionally omitted from this public distribution.
+Run workspace checks and tests from the repository root:
+
+```bash
+cargo check --workspace
+cargo test --workspace
+Distribution Scope
+This public repository contains the core workspace and interop crates. Proprietary components, internal verification harnesses, and sensitive implementation details are excluded.
