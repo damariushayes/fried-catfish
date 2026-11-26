@@ -1,0 +1,17 @@
+disallowed-methods = [
+    { path = "f64::mul_add", reason = "FMA fusion violates cross-ISA double-rounding determinism" },
+    { path = "f32::mul_add", reason = "FMA fusion violates cross-ISA double-rounding determinism" },
+    { path = "f64::sin", reason = "OS libm diverges across ISAs; use sim_kernel_core::math" },
+    { path = "f64::cos", reason = "OS libm diverges across ISAs; use sim_kernel_core::math" },
+    { path = "f64::tan", reason = "OS libm diverges across ISAs; use sim_kernel_core::math" },
+    { path = "f64::exp", reason = "OS libm diverges across ISAs; use sim_kernel_core::math" },
+    { path = "f64::ln", reason = "OS libm diverges across ISAs; use sim_kernel_core::math" },
+    { path = "f64::powf", reason = "OS libm diverges across ISAs; use sim_kernel_core::math" },
+    { path = "f64::cbrt", reason = "Use exact-pinned sim_kernel_core::math" },
+    { path = "std::time::Instant::now", reason = "Wall-clock access forbidden in deterministic crates" },
+    { path = "std::time::SystemTime::now", reason = "System clock forbidden in deterministic crates" },
+]
+disallowed-types = [
+    { path = "std::collections::HashMap", reason = "Randomized SipHash iteration breaks determinism; use BTreeMap" },
+    { path = "std::collections::HashSet", reason = "Randomized SipHash iteration breaks determinism; use BTreeSet" },
+]

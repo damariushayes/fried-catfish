@@ -1,0 +1,23 @@
+[package]
+name = "bindings-wasm"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[lib]
+name = "bindings_wasm"
+crate-type = ["cdylib", "rlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+arrow-array = { workspace = true }
+arrow-buffer = { workspace = true }
+arrow-ipc = { workspace = true }
+arrow-schema = { workspace = true }
+js-sys = { workspace = true }
+sim-contract = { workspace = true }
+sim-kernel-core = { workspace = true }
+sim-storage = { workspace = true }
+wasm-bindgen = { workspace = true }

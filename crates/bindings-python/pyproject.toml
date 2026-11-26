@@ -1,0 +1,20 @@
+[build-system]
+requires = ["maturin>=1.14.0,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "fried-catfish"
+version = "0.8.0"
+description = "Deterministic zero-copy simulation engine bindings"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=2.0.0",
+    "arro3-core>=0.4.0",
+]
+
+[tool.maturin]
+manifest-path = "Cargo.toml"
+features = ["extension-module"]
+module-name = "fried_catfish._core"
+python-source = "python"
+strip = true

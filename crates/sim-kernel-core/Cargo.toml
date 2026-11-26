@@ -1,0 +1,13 @@
+[package]
+name = "sim-kernel-core"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+libm = { workspace = true }
+sim-contract = { workspace = true }
+thiserror = { workspace = true }

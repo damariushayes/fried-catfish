@@ -1,0 +1,57 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/sim-contract",
+    "crates/sim-kernel-core",
+    "crates/sim-storage",
+    "crates/sim-cli",
+    "crates/bindings-python",
+    "crates/bindings-wasm",
+]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2021"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+float_cmp = "deny"
+suboptimal_flops = "allow"
+
+[workspace.dependencies]
+sim-contract = { path = "crates/sim-contract" }
+sim-kernel-core = { path = "crates/sim-kernel-core" }
+sim-storage = { path = "crates/sim-storage" }
+libm = "=0.2.16"
+chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["alloc"] }
+aes-gcm-siv = { version = "0.12.1", default-features = false, features = ["aes", "alloc"] }
+postcard = { version = "1.1", default-features = false, features = ["alloc"] }
+subtle = { version = "2.6", default-features = false }
+zeroize = { version = "1.9", default-features = false, features = ["alloc", "derive"] }
+serde = { version = "1.0", default-features = false, features = ["derive", "alloc", "rc"] }
+serde_json = "1.0"
+thiserror = { version = "2.0", default-features = false }
+clap = { version = "4.5", features = ["derive"] }
+arrow-array = { version = "60.1.0", default-features = false }
+arrow-buffer = { version = "60.1.0", default-features = false }
+arrow-ipc = { version = "60.1.0", default-features = false }
+arrow-schema = { version = "60.1.0", default-features = false }
+pyo3 = { version = "0.30.1", features = ["abi3-py311", "abi3t"] }
+pyo3-arrow = { version = "0.21.0", default-features = false, features = ["buffer_protocol"] }
+wasm-bindgen = "0.2"
+js-sys = "0.3"
+num-rational = { version = "0.4", default-features = false }
+num-traits = { version = "0.2", default-features = false }
+wasm-encoder = "0.263.0"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = true
+overflow-checks = true

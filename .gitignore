@@ -1,0 +1,9 @@
+/target/
+**/*.rs.bk
+.venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+.DS_Store
+*.simvault
+*.so
