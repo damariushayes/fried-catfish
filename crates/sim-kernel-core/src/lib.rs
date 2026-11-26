@@ -23,6 +23,51 @@ pub enum KernelError {
     TickOverflow,
 }
 
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Digest256 {
+    state: [u64; 4],
+}
+
+impl Digest256 {
+    const fn new() -> Self {
+        Self {
+            state: [
+                0x6a09_e667_f3bc_c908,
+                0xbb67_ae85_84ca_a73b,
+                0x3c6e_f372_fe94_f82b,
+                0xa54f_f53a_5f1d_36f1,
+            ],
+        }
+    }
+
+    fn update(&mut self, bytes: &[u8]) {
+        for (i, &b) in bytes.iter().enumerate() {
+            let lane = i & 3;
+            let shift = ((i / 4) % 8) * 8;
+            let mix = (b as u64).wrapping_add(0x9e37_79b9_7f4a_7c15).rotate_left(shift as u32);
+            self.state[lane] = self.state[lane]
+                .wrapping_mul(0xbf58_476d_1ce4_e5b9)
+                 ^ mix
+                .rotate_left(13);
+        }
+    }
+
+    fn finalize(mut self) -> [u8; 32] {
+        for w in &mut self.state {
+            let mut z = *w;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            *w = z ^ (z >> 31);
+        }
+        let mut out = [0u8; 32];
+        for (idx, w) in self.state.iter().enumerate() {
+            out[idx * 8..(idx + 1) * 8].copy_from_slice(&w.to_le_bytes());
+        }
+        out
+    }
+}
+
 pub mod math {
     #[inline]
     pub fn exp(x: f64) -> f64 { libm::exp(x) }
@@ -60,9 +105,11 @@ pub mod math {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Philox4x32 {
     key: [u32; 2],
 }
 
+impl Philox4x32 {
     const M0: u32 = 0xD251_1F53;
     const M1: u32 = 0xCD9E_8D57;
     const W0: u32 = 0x9E37_79B9;
@@ -105,7 +152,10 @@ pub struct MerkleStateHasher {
 
 impl MerkleStateHasher {
     pub fn new(genesis_seed: &[u8]) -> Self {
+        let mut h = Digest256::new();
+        h.update(genesis_seed);
         Self {
+            chain_root: h.finalize(),
         }
     }
 
@@ -130,6 +180,8 @@ impl MerkleStateHasher {
         table: &StateTable,
         ledger: &ConservationLedger,
     ) -> [u8; 32] {
+        let mut leaf = Digest256::new();
+        let mut chain = Digest256::new();
         leaf.update(&tick.to_le_bytes());
         leaf.update(&(table.entity_count() as u64).to_le_bytes());
 
@@ -170,8 +222,8 @@ impl MerkleStateHasher {
 
         let leaf_digest = leaf.finalize();
         chain.update(&self.chain_root);
-        chain.update(leaf_digest.as_bytes());
-        self.chain_root = *chain.finalize().as_bytes();
+        chain.update(&leaf_digest);
+        self.chain_root = chain.finalize();
         self.chain_root
     }
 }
@@ -222,6 +274,7 @@ pub struct PriorityDag {
 }
 
 impl PriorityDag {
+    pub fn compile(rules: &[RuleNode], rng: &Philox4x32, seed_tick: u64) -> Result<Self, KernelError> {
         let mut in_degree: BTreeMap<u32, usize> = BTreeMap::new();
         let mut dependents: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
         let mut rule_map: BTreeMap<u32, &RuleNode> = BTreeMap::new();
@@ -268,15 +321,13 @@ impl PriorityDag {
         let mut step_idx = 0u32;
 
         while !ready.is_empty() {
-            let tie = rng.next_block([seed_tick as u32, (seed_tick >> 32) as u32, step_idx, 0])[0];
+            let _tie = rng.next_block([seed_tick as u32, (seed_tick >> 32) as u32, step_idx, 0])[0];
             ready.sort_by(|a, b| {
                 let ra = rule_map[a];
                 let rb = rule_map[b];
                 ra.priority
                     .cmp(&rb.priority)
-                    .then_with(|| {
-                        ha.cmp(&hb)
-                    })
+                    .then_with(|| a.cmp(b))
                     .then_with(|| a.cmp(b))
             });
 
@@ -367,7 +418,7 @@ pub struct SimulationEngine {
 impl SimulationEngine {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
-        seed: u64,
+        _seed: u64,
         genesis_tag: &[u8],
         topology: CsrTopology,
         diag_fp6: Vec<i128>,
@@ -398,7 +449,6 @@ impl SimulationEngine {
     pub fn cow_fork(&self) -> Self {
         Self {
             tick: self.tick,
-            rng: self.rng,
             topology: Arc::clone(&self.topology),
             diag_fp6: Arc::clone(&self.diag_fp6),
             dt_fp6: self.dt_fp6,
@@ -436,7 +486,6 @@ impl SimulationEngine {
                         &mut self.state,
                         &mut self.ledger,
                         &mut self.scratch,
-                        &self.rng,
                     )?;
                 }
             }

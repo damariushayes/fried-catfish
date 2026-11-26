@@ -6,7 +6,6 @@ extern crate alloc;
 pub mod adapters;
 pub mod compress;
 pub mod snapshot;
-pub mod vault;
 
 use alloc::vec::Vec;
 use sim_contract::ContractError;
@@ -16,12 +15,6 @@ use thiserror::Error;
 pub use adapters::{SnapshotIndexAdapter, VaultObjectStoreAdapter};
 pub use compress::{CompressionKind, MAX_DECOMPRESSED_CHUNK_BYTES};
 pub use snapshot::{SnapshotCodec, SnapshotImage};
-pub use vault::{
-    inspect_vault_header, open_vault_to_snapshot, seal_snapshot_to_vault, VaultCipher,
-    VaultHeaderInfo, VaultManifest, VaultMasterKey, VaultSealParams, VAULT_HEADER_BYTES,
-    VAULT_MAGIC,
-};
-
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum StorageError {
     #[error("contract error: {0}")]
@@ -38,12 +31,8 @@ pub enum StorageError {
     AeadFailure,
 }
 
-/// High-level helper sealing a live `SimulationEngine` directly into a `.simvault` byte vector.
-pub fn seal_engine_snapshot(
-    engine: &SimulationEngine,
-    master_key: &VaultMasterKey,
-    params: &VaultSealParams,
-) -> Result<Vec<u8>, StorageError> {
+/// High-level helper encoding a live `SimulationEngine` into a serialized snapshot byte vector.
+pub fn seal_engine_snapshot(engine: &SimulationEngine) -> Result<Vec<u8>, StorageError> {
     let snap = SnapshotCodec::encode_engine(engine)?;
-    seal_snapshot_to_vault(&snap, engine.merkle_root(), master_key, params)
+    Ok(snap)
 }

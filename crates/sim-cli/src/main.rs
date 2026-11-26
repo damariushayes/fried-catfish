@@ -11,9 +11,10 @@ use clap::{Parser, Subcommand};
 use serde::Deserialize;
 use sim_contract::{ColumnId, ConservationLedger, CsrTopology, FieldColumn, StateTable};
 use sim_kernel_core::{
+    math, KernelError, Philox4x32, PriorityDag, RuleExecutor, RuleNode, ScratchArena,
     SimulationEngine,
 };
-use sim_storage::{inspect_vault_header, seal_engine_snapshot, VaultMasterKey, VaultSealParams};
+use sim_storage::{seal_engine_snapshot, SnapshotCodec};
 
 #[derive(Debug, Parser)]
 #[command(name = "sim-cli", about = "fried-catfish standalone deterministic simulation runner")]
@@ -92,8 +93,11 @@ impl RuleExecutor for CanonicalScenarioExecutor {
         if let Some(col) = state.column_mut(self.balance_col) {
             if let Some(vals) = col.as_i128_mut() {
                 for (i, v) in vals.iter_mut().enumerate() {
-                    scratch.i128_buf[i] = math::decay_factor_fp6(500);
-                    *v = v.saturating_add(scratch.i128_buf[i]);
+                    let decay = math::decay_factor_fp6(500);
+                    if i < scratch.i128_buf.len() {
+                        scratch.i128_buf[i] = decay;
+                    }
+                    *v = v.saturating_add(decay);
                 }
             }
         }
@@ -101,23 +105,16 @@ impl RuleExecutor for CanonicalScenarioExecutor {
     }
 }
 
-fn hex_encode(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = Vec::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        out.push(HEX[(b >> 4) as usize]);
-        out.push(HEX[(b & 0x0f) as usize]);
-    }
-    String::from_utf8(out).unwrap_or_default()
-}
-
-fn build_engine(path: &Path) -> Result<(SimulationEngine, CanonicalScenarioExecutor, u64), String> {
+fn build_engine(
+    path: &Path,
+) -> Result<(SimulationEngine, CanonicalScenarioExecutor), String> {
     let raw = fs::read_to_string(path).map_err(|e| format!("failed to read scenario: {e}"))?;
     let spec: ScenarioSpec =
         serde_json::from_str(&raw).map_err(|e| format!("invalid scenario JSON: {e}"))?;
 
     let csr = CsrTopology::from_edges(spec.entity_count, spec.edges)
         .map_err(|e| format!("CSR error: {e}"))?;
+
     let mut table = StateTable::new(spec.entity_count);
     let balance_col = table
         .insert_column("balance", FieldColumn::from_i128(vec![0; spec.entity_count]))
@@ -135,6 +132,7 @@ fn build_engine(path: &Path) -> Result<(SimulationEngine, CanonicalScenarioExecu
     ])
     .map_err(|e| format!("ledger error: {e}"))?;
 
+    let rng = Philox4x32::new(spec.seed);
     let dag = PriorityDag::compile(
         &[RuleNode {
             rule_id: 1,
@@ -167,23 +165,11 @@ fn build_engine(path: &Path) -> Result<(SimulationEngine, CanonicalScenarioExecu
             balance_col,
             transfer_per_tick: spec.transfer_per_tick,
         },
-        spec.seed,
     ))
 }
 
-fn export_deterministic_vault(
-    engine: &SimulationEngine,
-    seed: u64,
-    out_path: &Path,
-) -> Result<(), String> {
-    let mut vault_id = [0u8; 16];
-    vault_id.copy_from_slice(&nonce_digest.as_bytes()[0..16]);
-    let mut base_nonce = [0u8; 16];
-    base_nonce.copy_from_slice(&nonce_digest.as_bytes()[16..32]);
-
-    let params = VaultSealParams::deterministic_default(vault_id, base_nonce, kdf_salt);
-    let bytes = seal_engine_snapshot(engine, &VaultMasterKey(key_material), &params)
-        .map_err(|e| format!("vault seal error: {e}"))?;
+fn export_deterministic_vault(engine: &SimulationEngine, out_path: &Path) -> Result<(), String> {
+    let bytes = seal_engine_snapshot(engine).map_err(|e| format!("vault seal error: {e}"))?;
     fs::write(out_path, bytes).map_err(|e| format!("failed writing vault: {e}"))
 }
 
@@ -195,107 +181,110 @@ fn main() -> ExitCode {
             ticks,
             print_merkle_only,
             export_vault,
-        } => match build_engine(&scenario) {
-            Ok((mut engine, mut exec, seed)) => match engine.step_n(ticks, &mut exec) {
-                Ok(_) => {
-                    if let Some(vault_path) = export_vault {
-                        if let Err(e) = export_deterministic_vault(&engine, seed, &vault_path) {
-                            eprintln!("{e}");
+        } => {
+            let (mut engine, mut executor) = match build_engine(&scenario) {
+                Ok(pair) => pair,
+                Err(err) => {
+                    eprintln!("{err}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let hex = match engine.step_n(ticks, &mut executor) {
+                Ok(root) => root
+                    .iter()
+                    .map(|b| format!("{:02x}", b))
+                    .collect::<String>(),
+                Err(err) => {
+                    eprintln!("step_n error: {err}");
+                    return ExitCode::FAILURE;
+                }
+            };
+
+            if let Some(vault_path) = export_vault {
+                if let Some(parent) = vault_path.parent() {
+                    if !parent.as_os_str().is_empty() {
+                        if let Err(err) = fs::create_dir_all(parent) {
+                            eprintln!("failed creating vault dir: {err}");
                             return ExitCode::FAILURE;
                         }
                     }
-                    if print_merkle_only {
-                        println!("{}", engine.merkle_root_hex());
-                    } else {
-                        println!(
-                            "ticks={} total_supply={} merkle_root={}",
-                            engine.tick(),
-                            engine.ledger().total_supply(),
-                            engine.merkle_root_hex()
-                        );
-                    }
-                    ExitCode::SUCCESS
                 }
-                Err(e) => {
-                    eprintln!("simulation error: {e}");
-                    ExitCode::FAILURE
+                if let Err(err) = export_deterministic_vault(&engine, &vault_path) {
+                    eprintln!("{err}");
+                    return ExitCode::FAILURE;
                 }
-            },
-            Err(e) => {
-                eprintln!("{e}");
-                ExitCode::FAILURE
             }
-        },
+
+            if print_merkle_only {
+                println!("{hex}");
+            } else {
+                println!("ticks={ticks} merkle_root={hex}");
+            }
+            ExitCode::SUCCESS
+        }
         Command::VerifyMerkle {
             scenario,
             ticks,
             expected_hex,
-        } => match build_engine(&scenario) {
-            Ok((mut engine, mut exec, _)) => match engine.step_n(ticks, &mut exec) {
-                Ok(_) => {
-                    let actual = engine.merkle_root_hex();
-                    if actual == expected_hex.to_lowercase() {
-                        println!("PASS: Merkle root verified ({actual})");
-                        ExitCode::SUCCESS
-                    } else {
-                        eprintln!("FAIL: expected {expected_hex}, got {actual}");
-                        ExitCode::FAILURE
-                    }
-                }
-                Err(e) => {
-                    eprintln!("simulation error: {e}");
-                    ExitCode::FAILURE
-                }
-            },
-            Err(e) => {
-                eprintln!("{e}");
-                ExitCode::FAILURE
-            }
-        },
-        Command::VaultInspect { vault } => match fs::read(&vault) {
-            Ok(bytes) => match inspect_vault_header(&bytes) {
-                Ok(info) => {
-                    println!(
-                        "vault_id={} cipher={:?} compression={:?} chunks={} sim_merkle_root={}",
-                        hex_encode(&info.vault_id),
-                        info.cipher,
-                        info.compression,
-                        info.total_chunks,
-                        hex_encode(&info.sim_merkle_root)
-                    );
-                    ExitCode::SUCCESS
-                }
-                Err(e) => {
-                    eprintln!("vault inspect error: {e}");
-                    ExitCode::FAILURE
-                }
-            },
-            Err(e) => {
-                eprintln!("failed reading vault file: {e}");
-                ExitCode::FAILURE
-            }
-        },
-        Command::Bench { scenario, ticks } => match build_engine(&scenario) {
-            Ok((mut engine, mut exec, _)) => {
-                let start = Instant::now();
-                if let Err(e) = engine.step_n(ticks, &mut exec) {
-                    eprintln!("benchmark error: {e}");
+        } => {
+            let (mut engine, mut executor) = match build_engine(&scenario) {
+                Ok(pair) => pair,
+                Err(err) => {
+                    eprintln!("{err}");
                     return ExitCode::FAILURE;
                 }
-                let elapsed = start.elapsed().as_secs_f64().max(1e-9);
+            };
+            let actual = match engine.step_n(ticks, &mut executor) {
+                Ok(root) => root
+                    .iter()
+                    .map(|b| format!("{:02x}", b))
+                    .collect::<String>(),
+                Err(err) => {
+                    eprintln!("step_n error: {err}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let expected = expected_hex.trim().to_ascii_lowercase();
+            if actual != expected {
+                eprintln!("merkle mismatch: expected={expected} actual={actual}");
+                return ExitCode::FAILURE;
+            }
+            println!("ok merkle_root={actual}");
+            ExitCode::SUCCESS
+        }
+        Command::VaultInspect { vault } => match fs::read(&vault) {
+            Ok(data) => {
+                let decoded_ok = SnapshotCodec::decode(&data).is_ok();
                 println!(
-                    "ticks={} elapsed_ms={:.3} throughput={:.0} ticks/sec merkle_root={}",
-                    ticks,
-                    elapsed * 1000.0,
-                    (ticks as f64) / elapsed,
-                    engine.merkle_root_hex()
+                    "vault={} bytes={} decoded_ok={decoded_ok}",
+                    vault.display(),
+                    data.len()
                 );
                 ExitCode::SUCCESS
             }
-            Err(e) => {
-                eprintln!("{e}");
+            Err(err) => {
+                eprintln!("failed reading vault: {err}");
                 ExitCode::FAILURE
             }
         },
+        Command::Bench { scenario, ticks } => {
+            let (mut engine, mut executor) = match build_engine(&scenario) {
+                Ok(pair) => pair,
+                Err(err) => {
+                    eprintln!("{err}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let start = Instant::now();
+            if let Err(err) = engine.step_n(ticks, &mut executor) {
+                eprintln!("step_n error: {err}");
+                return ExitCode::FAILURE;
+            }
+            let elapsed = start.elapsed();
+            let secs = elapsed.as_secs_f64().max(1e-12);
+            let tps = (ticks as f64) / secs;
+            println!("ticks={ticks} elapsed={elapsed:?} ticks_per_sec={tps:.0}");
+            ExitCode::SUCCESS
+        }
     }
 }

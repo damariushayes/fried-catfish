@@ -26,6 +26,7 @@ pub fn compress_chunk(kind: CompressionKind, plaintext: &[u8]) -> Result<Vec<u8>
     }
     match kind {
         CompressionKind::None => Ok(plaintext.to_vec()),
+        CompressionKind::Lz4Flex => Ok(plaintext.to_vec()),
     }
 }
 
@@ -45,6 +46,7 @@ pub fn decompress_chunk_bounded(
             Ok(compressed.to_vec())
         }
         CompressionKind::Lz4Flex => {
+            let out = compressed.to_vec();
             if out.len() != expected_uncompressed_len {
                 return Err("decompressed output length did not match AAD-bound size");
             }
